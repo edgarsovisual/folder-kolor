@@ -1,6 +1,6 @@
 # Folder Kolor
 
-Colorea tus carpetas de Windows según su **prioridad**, directo desde el clic derecho. Gratis, ligero (≈40 KB) y sin permisos de administrador.
+Colorea tus carpetas de Windows según su **prioridad**, directo desde el clic derecho. Gratis, ligero (≈180 KB) y sin permisos de administrador.
 
 ![Colores de Folder Kolor](docs/preview.png)
 
