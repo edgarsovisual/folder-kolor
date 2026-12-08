@@ -1,0 +1,12 @@
+# Salidas de compilación (el .exe se publica en GitHub Releases, no en el repo)
+build/
+dist/
+*.exe
+*.pdb
+
+# Configuración local de Claude Code
+.claude/settings.local.json
+
+# Windows
+Thumbs.db
+desktop.ini
