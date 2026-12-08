@@ -1,4 +1,11 @@
-# Al subir una etiqueta vX.Y.Z, GitHub compila FolderKolor.exe y lo publica en Releases.
+# Al subir una etiqueta vX.Y.Z, GitHub compila Folder Kolor (exe + extensión de Windows 11),
+# firma el paquete y lo publica en Releases.
+#
+# Secretos del repositorio:
+#   FK_PFX_BASE64    certificado de firma (.pfx) en base64
+#   FK_PFX_PASSWORD  contraseña del .pfx
+# Variables opcionales (para generar también el paquete de la Microsoft Store):
+#   FK_STORE_IDENTITY_NAME, FK_STORE_PUBLISHER, FK_STORE_PUBLISHER_DISPLAY_NAME
 name: Release
 
 on:
@@ -21,15 +28,33 @@ jobs:
           $code = (Select-String -Path src/Program.cs -Pattern 'Version = "(.+)"').Matches[0].Groups[1].Value
           if ($tag -ne $code) { throw "La etiqueta ($tag) no coincide con Program.Version ($code)" }
 
+      - name: Preparar certificado
+        shell: pwsh
+        env:
+          FK_PFX_BASE64: ${{ secrets.FK_PFX_BASE64 }}
+        run: |
+          if (-not $env:FK_PFX_BASE64) { throw 'Falta el secreto FK_PFX_BASE64' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'fk.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:FK_PFX_BASE64))
+          "FK_PFX_PATH=$pfx" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Compilar
         shell: pwsh
-        run: ./build.ps1
+        env:
+          FK_PFX_PASSWORD: ${{ secrets.FK_PFX_PASSWORD }}
+          FK_STORE_IDENTITY_NAME: ${{ vars.FK_STORE_IDENTITY_NAME }}
+          FK_STORE_PUBLISHER: ${{ vars.FK_STORE_PUBLISHER }}
+          FK_STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.FK_STORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          ./build.ps1
+          if (-not (Test-Path dist/FolderKolor.cer)) { throw 'El paquete no quedó firmado' }
 
       - name: Calcular SHA-256
         shell: pwsh
         run: |
-          $h = (Get-FileHash dist/FolderKolor.exe -Algorithm SHA256).Hash
-          "$h  FolderKolor.exe" | Set-Content dist/FolderKolor.exe.sha256 -Encoding ascii
+          Get-ChildItem dist -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash)  $($_.Name)"
+          } | Set-Content dist/SHA256SUMS.txt -Encoding ascii
 
       - name: Publicar la versión
         shell: pwsh
@@ -37,9 +62,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $notes = "docs/releases/${{ github.ref_name }}.md"
-          if (-not (Test-Path $notes)) { $notes = $null }
-          $ghArgs = @('release', 'create', '${{ github.ref_name }}', 'dist/FolderKolor.exe', 'dist/FolderKolor.exe.sha256',
+          $ghArgs = @('release', 'create', '${{ github.ref_name }}',
+                      'dist/FolderKolor.exe', 'dist/FolderKolor.msixbundle', 'dist/FolderKolor.cer', 'dist/SHA256SUMS.txt',
                       '--title', 'Folder Kolor ${{ github.ref_name }}')
-          if ($notes) { $ghArgs += @('--notes-file', $notes) } else { $ghArgs += '--generate-notes' }
+          if (Test-Path $notes) { $ghArgs += @('--notes-file', $notes) } else { $ghArgs += '--generate-notes' }
           gh @ghArgs
           if ($LASTEXITCODE) { throw 'No se pudo crear la versión' }
+
+      - name: Guardar paquete para la Microsoft Store
+        if: ${{ vars.FK_STORE_IDENTITY_NAME != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: microsoft-store-${{ github.ref_name }}
+          path: dist/store/

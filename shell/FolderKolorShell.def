@@ -1,0 +1,4 @@
+LIBRARY FolderKolorShell
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow   PRIVATE

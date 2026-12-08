@@ -97,7 +97,38 @@ namespace FolderKolor
 
         static bool IsOurs(string iconResource)
         {
-            return iconResource.StartsWith(AppPaths.IconsDir + "\\", StringComparison.OrdinalIgnoreCase);
+            foreach (string dir in AppPaths.OurIconDirs)
+                if (iconResource.StartsWith(dir + "\\", StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        /// <summary>Color de Folder Kolor que tiene la carpeta (p. ej. "rojo"), o null.</summary>
+        public static string GetColorId(string folder)
+        {
+            string ini = Path.Combine(folder, "desktop.ini");
+            if (!File.Exists(ini)) return null;
+            string res = Read(ini, Section, "IconResource");
+            if (!IsOurs(res)) return null;
+            int comma = res.LastIndexOf(',');
+            string file = comma > 0 ? res.Substring(0, comma) : res;
+            KolorColor c = Palette.Find(Path.GetFileNameWithoutExtension(file));
+            return c == null ? null : c.Id;
+        }
+
+        /// <summary>Quita el color de todas las carpetas registradas. Devuelve cuántas restauró.</summary>
+        public static int RemoveAll()
+        {
+            int n = 0;
+            foreach (string folder in Tracking.Load())
+            {
+                try
+                {
+                    if (Directory.Exists(folder) && RemoveColor(folder)) n++;
+                    Tracking.Remove(folder);
+                }
+                catch { /* sin permisos: se deja en la lista para intentarlo otra vez */ }
+            }
+            return n;
         }
 
         static bool HasContent(string ini)

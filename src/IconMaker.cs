@@ -20,6 +20,20 @@ namespace FolderKolor
             WriteIco(Path.Combine(dir, "app.ico"), Color.FromArgb(84, 110, 122), AppStripes());
         }
 
+        /// <summary>Logos PNG que exige el paquete MSIX.</summary>
+        public static void ExportPackageAssets(string dir)
+        {
+            Directory.CreateDirectory(dir);
+            SavePng(Path.Combine(dir, "StoreLogo.png"), 50);
+            SavePng(Path.Combine(dir, "Square44x44Logo.png"), 44);
+            SavePng(Path.Combine(dir, "Square150x150Logo.png"), 150);
+        }
+
+        static void SavePng(string path, int size)
+        {
+            using (Bitmap b = RenderApp(size)) b.Save(path, ImageFormat.Png);
+        }
+
         /// <summary>Devuelve la ruta del icono instalado, creándolo si falta.</summary>
         public static string EnsureIcon(KolorColor c)
         {

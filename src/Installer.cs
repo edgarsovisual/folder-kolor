@@ -15,10 +15,17 @@ namespace FolderKolor
         const string MenuKeyBackground = @"Software\Classes\Directory\Background\shell\FolderKolor";
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\FolderKolor";
 
-        public const string InstalledMessage =
-            "¡Folder Kolor está instalado!\n\n" +
-            "Haz clic derecho sobre una carpeta → «Mostrar más opciones» → «Color de carpeta».\n" +
-            "(Atajo: selecciona la carpeta y pulsa Shift + F10.)";
+        public static string InstalledMessage
+        {
+            get
+            {
+                return ExtensionSetup.IsInstalled
+                    ? "¡Folder Kolor está instalado!\n\nHaz clic derecho sobre una carpeta → «Color de carpeta»."
+                    : "¡Folder Kolor está instalado!\n\n" +
+                      "Haz clic derecho sobre una carpeta → «Color de carpeta».\n" +
+                      "En Windows 11: mantén Shift mientras haces clic derecho para ver el menú clásico.";
+            }
+        }
 
         public const string UninstallQuestion =
             "¿Desinstalar Folder Kolor?\n\nLas carpetas que coloreaste volverán a su icono normal.";
@@ -44,7 +51,7 @@ namespace FolderKolor
             if (!SamePath(self, AppPaths.ExePath))
                 File.Copy(self, AppPaths.ExePath, true);
 
-            IconMaker.ExportAll(AppPaths.IconsDir);
+            IconMaker.ExportAll(AppPaths.ClassicIconsDir);
             RegisterMenu(MenuKeyFolder);
             RegisterMenu(MenuKeyBackground);
             RegisterUninstallEntry();
@@ -54,11 +61,7 @@ namespace FolderKolor
         public static void Uninstall()
         {
             // 1. Devolver las carpetas coloreadas a su icono original
-            foreach (string folder in Tracking.Load())
-            {
-                try { if (Directory.Exists(folder)) FolderColorizer.RemoveColor(folder); }
-                catch { /* carpeta sin permisos o en una unidad desconectada: seguir */ }
-            }
+            FolderColorizer.RemoveAll();
 
             // 2. Quitar menú, entrada de "Aplicaciones" y acceso directo
             Registry.CurrentUser.DeleteSubKeyTree(MenuKeyFolder, false);
@@ -80,7 +83,13 @@ namespace FolderKolor
             }
             else
             {
-                try { Directory.Delete(dir, true); } catch { }
+                // El Explorador puede tener abiertos los iconos un instante: reintentar.
+                for (int attempt = 0; attempt < 10 && Directory.Exists(dir); attempt++)
+                {
+                    try { Directory.Delete(dir, true); }
+                    catch (IOException) { System.Threading.Thread.Sleep(300); }
+                    catch (UnauthorizedAccessException) { System.Threading.Thread.Sleep(300); }
+                }
             }
         }
 
@@ -90,14 +99,15 @@ namespace FolderKolor
             using (RegistryKey root = Registry.CurrentUser.CreateSubKey(keyPath))
             {
                 root.SetValue("MUIVerb", "Color de carpeta");
-                root.SetValue("Icon", AppPaths.AppIcon);
+                root.SetValue("Icon", Path.Combine(AppPaths.ClassicIconsDir, "app.ico"));
                 root.SetValue("SubCommands", "");
                 using (RegistryKey shell = root.CreateSubKey("shell"))
                 {
                     int i = 1;
                     foreach (KolorColor c in Palette.All)
                     {
-                        AddItem(shell, i.ToString("00") + c.Id, c.MenuLabel, AppPaths.IconFor(c.Id), c.Id, false);
+                        AddItem(shell, i.ToString("00") + c.Id, c.MenuLabel,
+                                Path.Combine(AppPaths.ClassicIconsDir, c.Id + ".ico"), c.Id, false);
                         i++;
                     }
                     AddItem(shell, "99quitar", "Quitar color", null, "quitar", true);

@@ -6,12 +6,25 @@ namespace FolderKolor
 {
     sealed class MainForm : Form
     {
+        enum Mode
+        {
+            Packaged,   // abierto desde la extensión instalada (Store o GitHub)
+            Extension,  // Windows 11 con el paquete incrustado: instala la extensión
+            Classic     // Windows 10 (o sin paquete): menú clásico del registro
+        }
+
+        readonly Mode mode;
+        readonly Label how;
         readonly Label status;
-        readonly Button installButton;
-        readonly Button uninstallButton;
+        readonly Button primaryButton;
+        readonly Button secondaryButton;
 
         public MainForm()
         {
+            mode = PackageInfo.IsPackaged ? Mode.Packaged
+                 : ExtensionSetup.IsAvailable ? Mode.Extension
+                 : Mode.Classic;
+
             Text = Program.Name;
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -29,6 +42,13 @@ namespace FolderKolor
             title.AutoSize = true;
             title.Location = new Point(22, 16);
             Controls.Add(title);
+
+            Label version = new Label();
+            version.Text = "v" + Program.Version;
+            version.ForeColor = Color.FromArgb(140, 140, 140);
+            version.AutoSize = true;
+            version.Location = new Point(196, 31);
+            Controls.Add(version);
 
             Label subtitle = new Label();
             subtitle.Text = "Dale color a tus carpetas según su prioridad, directo desde el clic derecho.";
@@ -65,13 +85,7 @@ namespace FolderKolor
             }
             Controls.Add(preview);
 
-            Label how = new Label();
-            how.Text =
-                "Cómo se usa:\n" +
-                "1.  Pulsa «Instalar» (no necesita permisos de administrador).\n" +
-                "2.  Clic derecho sobre una carpeta → «Mostrar más opciones» → «Color de carpeta».\n" +
-                "     Atajo: selecciona la carpeta y pulsa Shift + F10.\n" +
-                "3.  Elige la prioridad. «Quitar color» la deja como estaba.";
+            how = new Label();
             how.Location = new Point(25, 198);
             how.Size = new Size(515, 104);
             Controls.Add(how);
@@ -82,72 +96,159 @@ namespace FolderKolor
             status.Size = new Size(515, 24);
             Controls.Add(status);
 
-            installButton = new Button();
-            installButton.Location = new Point(25, 348);
-            installButton.Size = new Size(210, 38);
-            installButton.Click += OnInstall;
-            Controls.Add(installButton);
+            primaryButton = new Button();
+            primaryButton.Location = new Point(25, 348);
+            primaryButton.Size = new Size(230, 38);
+            primaryButton.Click += OnPrimary;
+            Controls.Add(primaryButton);
 
-            uninstallButton = new Button();
-            uninstallButton.Text = "Desinstalar";
-            uninstallButton.Location = new Point(247, 348);
-            uninstallButton.Size = new Size(140, 38);
-            uninstallButton.Click += OnUninstall;
-            Controls.Add(uninstallButton);
+            secondaryButton = new Button();
+            secondaryButton.Location = new Point(267, 348);
+            secondaryButton.Size = new Size(170, 38);
+            secondaryButton.Click += OnSecondary;
+            Controls.Add(secondaryButton);
 
-            AcceptButton = installButton;
+            AcceptButton = primaryButton;
             RefreshState();
+        }
+
+        bool IsInstalled
+        {
+            get
+            {
+                switch (mode)
+                {
+                    case Mode.Packaged: return true;
+                    case Mode.Extension: return ExtensionSetup.IsInstalled;
+                    default: return Installer.IsInstalled;
+                }
+            }
         }
 
         void RefreshState()
         {
-            bool installed = Installer.IsInstalled;
-            status.Text = installed ? "● Instalado — el menú «Color de carpeta» está activo."
+            bool installed = IsInstalled;
+            const string usage =
+                "3.  Elige la prioridad. «Quitar color» la deja como estaba.\n" +
+                "     Puedes seleccionar varias carpetas a la vez.";
+
+            switch (mode)
+            {
+                case Mode.Packaged:
+                    how.Text =
+                        "Cómo se usa:\n" +
+                        "1.  Haz clic derecho sobre una carpeta (o en el fondo de una carpeta abierta).\n" +
+                        "2.  Elige «Color de carpeta».\n" + usage +
+                        "\n\nPara desinstalar, primero pulsa «Quitar todos los colores».";
+                    primaryButton.Text = "Quitar todos los colores";
+                    secondaryButton.Text = "Cómo desinstalar";
+                    secondaryButton.Enabled = true;
+                    break;
+
+                case Mode.Extension:
+                    how.Text =
+                        "Cómo se usa:\n" +
+                        "1.  Pulsa «Instalar». Windows pedirá permiso de administrador una sola vez\n" +
+                        "     para confiar en el certificado de Folder Kolor.\n" +
+                        "2.  Clic derecho sobre una carpeta → «Color de carpeta».\n" + usage;
+                    primaryButton.Text = installed ? "Reinstalar / actualizar" : "Instalar";
+                    secondaryButton.Text = "Desinstalar";
+                    secondaryButton.Enabled = installed;
+                    break;
+
+                default:
+                    how.Text =
+                        "Cómo se usa:\n" +
+                        "1.  Pulsa «Instalar» (no necesita permisos de administrador).\n" +
+                        "2.  Clic derecho sobre una carpeta → «Color de carpeta».\n" + usage;
+                    primaryButton.Text = installed ? "Reinstalar / actualizar" : "Instalar";
+                    secondaryButton.Text = "Desinstalar";
+                    secondaryButton.Enabled = installed;
+                    break;
+            }
+
+            status.Text = installed ? "● Instalado — «Color de carpeta» está en el menú del clic derecho."
                                     : "○ No instalado todavía.";
             status.ForeColor = installed ? Color.FromArgb(46, 125, 50) : Color.FromArgb(120, 120, 120);
-            installButton.Text = installed ? "Reinstalar / actualizar" : "Instalar";
-            uninstallButton.Enabled = installed;
         }
 
-        void OnInstall(object sender, EventArgs e)
+        void OnPrimary(object sender, EventArgs e)
         {
-            try
+            if (mode == Mode.Packaged)
             {
-                Cursor = Cursors.WaitCursor;
-                Installer.Install();
-                Cursor = Cursors.Default;
-                MessageBox.Show(this, Installer.InstalledMessage, Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Run(delegate
+                {
+                    int n = FolderColorizer.RemoveAll();
+                    Info("Se quitó el color de " + n + " carpeta(s).");
+                });
+                return;
             }
-            catch (Exception ex)
+
+            Run(delegate
             {
-                Cursor = Cursors.Default;
-                MessageBox.Show(this, "No se pudo instalar:\n" + ex.Message, Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            RefreshState();
+                if (mode == Mode.Extension) ExtensionSetup.Install();
+                else Installer.Install();
+                Info(Installer.InstalledMessage);
+            });
         }
 
-        void OnUninstall(object sender, EventArgs e)
+        void OnSecondary(object sender, EventArgs e)
         {
+            if (mode == Mode.Packaged)
+            {
+                Info("Para desinstalar Folder Kolor:\n\n" +
+                     "1.  Pulsa «Quitar todos los colores» (si no, esas carpetas se quedarán sin icono).\n" +
+                     "2.  Ve a Configuración → Aplicaciones → Aplicaciones instaladas → Folder Kolor → Desinstalar.");
+                return;
+            }
+
             if (MessageBox.Show(this, Installer.UninstallQuestion, Program.Name,
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
+
+            bool runningFromInstall = Application.ExecutablePath.StartsWith(
+                AppPaths.InstallDir + "\\", StringComparison.OrdinalIgnoreCase);
+            bool ok = Run(delegate
+            {
+                if (mode == Mode.Extension) ExtensionSetup.Uninstall();
+                else Installer.Uninstall();
+                Info("Folder Kolor se desinstaló correctamente.");
+            });
+            if (ok && runningFromInstall) Close();
+        }
+
+        bool Run(MethodInvoker action)
+        {
+            UseWaitCursor = true;
+            Enabled = false;
             try
             {
-                Cursor = Cursors.WaitCursor;
-                bool runningFromInstall = Application.ExecutablePath.StartsWith(
-                    AppPaths.InstallDir + "\\", StringComparison.OrdinalIgnoreCase);
-                Installer.Uninstall();
-                Cursor = Cursors.Default;
-                MessageBox.Show(this, "Folder Kolor se desinstaló correctamente.", Program.Name,
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-                if (runningFromInstall) { Close(); return; }
+                Application.DoEvents();
+                action();
+                return true;
+            }
+            catch (OperationCanceledException ex)
+            {
+                MessageBox.Show(this, ex.Message, Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return false;
             }
             catch (Exception ex)
             {
-                Cursor = Cursors.Default;
-                MessageBox.Show(this, "No se pudo desinstalar:\n" + ex.Message, Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, ex.Message, Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
             }
-            RefreshState();
+            finally
+            {
+                Enabled = true;
+                UseWaitCursor = false;
+                if (!IsDisposed) RefreshState();
+            }
+        }
+
+        void Info(string text)
+        {
+            UseWaitCursor = false;
+            MessageBox.Show(this, text, Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 }
