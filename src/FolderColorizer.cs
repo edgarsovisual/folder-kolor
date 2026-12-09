@@ -44,24 +44,37 @@ namespace FolderKolor
         static void ApplyIcon(string folder, string iconPath)
         {
             string ini = Path.Combine(folder, "desktop.ini");
+
+            // 1. Guardar el icono personalizado que tuviera antes (p. ej. Documentos) para restaurarlo luego.
+            if (File.Exists(ini))
+            {
+                FileAttributes original = File.GetAttributes(ini);
+                File.SetAttributes(ini, FileAttributes.Normal);
+                string current = Read(ini, Section, "IconResource");
+                if (current.Length == 0)
+                {
+                    string file = Read(ini, Section, "IconFile");
+                    string index = Read(ini, Section, "IconIndex");
+                    if (file.Length > 0) current = file + "," + (index.Length > 0 ? index : "0");
+                }
+                if (current.Length > 0 && !IsOurs(current) && Read(ini, BackupSection, "PreviousIcon").Length == 0)
+                    Write(ini, BackupSection, "PreviousIcon", current);
+                Write(ini, Section, "IconFile", null);   // claves antiguas que tendrían prioridad
+                Write(ini, Section, "IconIndex", null);
+                Flush(ini);
+                File.SetAttributes(ini, original | FileAttributes.Hidden | FileAttributes.System);
+            }
+
+            // 2. Asignar el icono con la función de Windows (la de Propiedades → Personalizar).
+            //    A diferencia de escribir el desktop.ini a mano, invalida la caché del Explorador,
+            //    así que el color se ve al instante incluso en la vista de iconos grandes.
+            if (SetFolderIcon(folder, iconPath, 0)) return;
+
+            // 3. Respaldo: escribir el desktop.ini a mano.
             if (File.Exists(ini)) File.SetAttributes(ini, FileAttributes.Normal);
             else File.WriteAllText(ini, "[" + Section + "]\r\n", Encoding.Unicode); // UTF-16 para rutas con acentos
-
-            // Guardar el icono personalizado que tuviera antes (p. ej. Documentos) para restaurarlo luego.
-            string current = Read(ini, Section, "IconResource");
-            if (current.Length == 0)
-            {
-                string file = Read(ini, Section, "IconFile");
-                if (file.Length > 0) current = file + "," + (Read(ini, Section, "IconIndex").Length > 0 ? Read(ini, Section, "IconIndex") : "0");
-            }
-            if (current.Length > 0 && !IsOurs(current) && Read(ini, BackupSection, "PreviousIcon").Length == 0)
-                Write(ini, BackupSection, "PreviousIcon", current);
-
             Write(ini, Section, "IconResource", iconPath + ",0");
-            Write(ini, Section, "IconFile", null);
-            Write(ini, Section, "IconIndex", null);
             Flush(ini);
-
             File.SetAttributes(ini, FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive);
             PathMakeSystemFolder(folder); // Explorer solo lee desktop.ini si la carpeta es ReadOnly/System
             Notify(folder);
@@ -74,12 +87,36 @@ namespace FolderKolor
             if (!File.Exists(ini)) return false;
             if (!IsOurs(Read(ini, Section, "IconResource"))) return false;
 
+            // 1. Volver al icono anterior (o al normal) con la función de Windows, para que se vea al instante.
+            string previous = Read(ini, BackupSection, "PreviousIcon");
+            bool viaApi;
+            if (previous.Length > 0)
+            {
+                int comma = previous.LastIndexOf(',');
+                int index = 0;
+                string file = previous;
+                if (comma > 0 && int.TryParse(previous.Substring(comma + 1).Trim(), out index))
+                    file = previous.Substring(0, comma);
+                viaApi = SetFolderIcon(folder, file, index);
+            }
+            else
+            {
+                viaApi = SetFolderIcon(folder, null, 0);
+            }
+
+            // 2. Ordenar el desktop.ini: quitar nuestra copia de seguridad y la clave vacía que deja la API.
+            if (!File.Exists(ini))
+            {
+                // La API ya borró el desktop.ini vacío: quitar también la marca de carpeta personalizada.
+                PathUnmakeSystemFolder(folder);
+                Notify(folder);
+                return true;
+            }
             FileAttributes original = File.GetAttributes(ini);
             File.SetAttributes(ini, FileAttributes.Normal);
-
-            string previous = Read(ini, BackupSection, "PreviousIcon");
-            Write(ini, Section, "IconResource", previous.Length > 0 ? previous : null);
-            Write(ini, BackupSection, null, null); // borra la sección de respaldo
+            if (!viaApi || previous.Length == 0)
+                Write(ini, Section, "IconResource", previous.Length > 0 ? previous : null);
+            Write(ini, BackupSection, null, null);
             Flush(ini);
 
             if (!HasContent(ini))
@@ -94,6 +131,47 @@ namespace FolderKolor
             Notify(folder);
             return true;
         }
+
+        /// <summary>
+        /// SHGetSetFolderCustomSettings con FCSM_ICONFILE: lo que usa Windows en Propiedades → Personalizar.
+        /// iconFile null quita el icono personalizado.
+        /// </summary>
+        static bool SetFolderIcon(string folder, string iconFile, int index)
+        {
+            FOLDERCUSTOMSETTINGS s = new FOLDERCUSTOMSETTINGS();
+            s.dwSize = (uint)Marshal.SizeOf(typeof(FOLDERCUSTOMSETTINGS));
+            s.dwMask = FCSM_ICONFILE;
+            s.pszIconFile = iconFile;
+            s.iIconIndex = index;
+            try { return SHGetSetFolderCustomSettings(ref s, folder, FCS_FORCEWRITE) == 0; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
+
+        const uint FCSM_ICONFILE = 0x10;
+        const uint FCS_FORCEWRITE = 0x2;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct FOLDERCUSTOMSETTINGS
+        {
+            public uint dwSize;
+            public uint dwMask;
+            public IntPtr pvid;
+            public string pszWebViewTemplate;
+            public uint cchWebViewTemplate;
+            public string pszWebViewTemplateVersion;
+            public string pszInfoTip;
+            public uint cchInfoTip;
+            public IntPtr pclsid;
+            public uint dwFlags;
+            public string pszIconFile;
+            public uint cchIconFile;
+            public int iIconIndex;
+            public string pszLogo;
+            public uint cchLogo;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern int SHGetSetFolderCustomSettings(ref FOLDERCUSTOMSETTINGS pfcs, string pszPath, uint dwReadWrite);
 
         static bool IsOurs(string iconResource)
         {

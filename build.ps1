@@ -79,6 +79,7 @@ foreach ($arch in $archs) {
     $cmdFile = "build\shell\build-$arch.cmd"
     @"
 @echo off
+set "PATH=$(Split-Path $vswhere);%PATH%"
 call "$vcvars" $vcArch >nul || exit /b 1
 cl /nologo /LD /O2 /MT /EHsc /utf-8 /W4 /WX /DUNICODE /D_UNICODE /DNDEBUG shell\FolderKolorShell.cpp /Fo$out\ /Fe$out\FolderKolorShell.dll /link /DEF:shell\FolderKolorShell.def ole32.lib shell32.lib shlwapi.lib user32.lib || exit /b 1
 "@ | Set-Content $cmdFile -Encoding ascii
